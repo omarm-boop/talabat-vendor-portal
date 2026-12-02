@@ -213,6 +213,9 @@ module.exports = async function handler(req, res) {
         }
       }
     } catch (e) { console.warn('brand lookup failed (using submitted value):', e.message); }
+    // Pharmacies cannot add new items (the brand comes from Talabat's chain list, never from the browser)
+    if (isAddItem && brandType === 'pharmacy')
+      return res.status(403).json({ error: 'Adding new items is not available for pharmacies' });
     const contactEmail = String(body.contactEmail || '').trim();
     if (contactEmail && !/\S+@\S+\.\S+/.test(contactEmail))
       return res.status(400).json({ error: 'Please enter a valid email address' });

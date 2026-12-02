@@ -727,7 +727,7 @@
           <div class="sh" data-i18n="s2title">What would you like to update?</div>
 
           <div class="tgrid">
-            <div class="tc" onclick="pick(this,'add')">
+            <div class="tc" id="tc-add" onclick="pick(this,'add')">
               <div class="tc-icon">➕</div>
               <div><div class="tc-name" data-i18n="tcAddName">Add a New Item</div><div class="tc-desc" data-i18n="tcAddDesc">List a brand new product on your menu</div></div>
             </div>
@@ -1497,6 +1497,7 @@
  "All": "الكل",
  "Pending": "قيد الانتظار",
  "Pending Regional Team": "قيد انتظار الفريق الإقليمي",
+ "Adding new items is not available for pharmacies": "إضافة منتجات جديدة غير متاحة للصيدليات",
  "Item name in English is required (write it in English letters, the Arabic name goes in the field below)": "اسم المنتج بالإنجليزية مطلوب (اكتبه بحروف إنجليزية، والاسم العربي في الحقل أسفله)",
  "Item name in English must be written in English letters (the Arabic name goes in the Arabic field)": "يجب كتابة اسم المنتج بالإنجليزية بحروف إنجليزية (الاسم العربي في الحقل العربي)",
  "⏸ Pending Regional Team": "⏸ قيد انتظار الفريق الإقليمي",
@@ -2115,7 +2116,15 @@
     const name = String(b || '').replace(/-/g, ' ').replace(/\b[a-z]/g, c => c.toUpperCase());
     return { icon: '🏪', label: name };
   }
+  // Pharmacies cannot add new items: the "Add a New Item" tile is hidden for them (other chains keep it)
+  const isPharmacy = () => !!(currentVendor && currentVendor.brandType === 'pharmacy');
+  function applyBrandTiles() {
+    const tile = document.getElementById('tc-add');
+    if (tile) tile.style.display = isPharmacy() ? 'none' : '';
+    if (isPharmacy() && reqType === 'add') { reqType = ''; document.querySelectorAll('.tc').forEach(c => c.classList.remove('sel')); }
+  }
   function updateBrandChip() {
+    applyBrandTiles();
     const els = [document.getElementById('brand-chip'), document.getElementById('brand-chip-add')];
     const b = currentVendor && currentVendor.brandType;
     if (!b) { els.forEach(el => { if (el) el.style.display = 'none'; }); return; }
@@ -2908,6 +2917,7 @@
   }
 
   function pick(card, type) {
+    if (type === 'add' && isPharmacy()) return;   // not available for pharmacies
     document.querySelectorAll('.tc').forEach(c => c.classList.remove('sel'));
     card.classList.add('sel');
     reqType = type;
@@ -3600,10 +3610,12 @@
       const withdrawBtn = canWithdraw
         ? `<button onclick="doWithdraw(${rowIdx}, this)" style="margin-top:4px;font-size:11px;background:none;border:1px solid #e74c3c;color:#e74c3c;border-radius:6px;padding:3px 10px;cursor:pointer">Withdraw</button>`
         : '';
-      const canResub = isRej && !noResub && !row['ResubmittedAs'] && rowIdx;
+      const pharmacyAdd = isPharmacy() && /urgent add item/i.test(reqType);   // a pharmacy can no longer add items, so it cannot resubmit one
+      const canResub = isRej && !noResub && !row['ResubmittedAs'] && rowIdx && !pharmacyAdd;
       const resubBtn = canResub
         ? `<button class="req-resub" onclick="startResubmit(${rowIdx})">✏️ تعديل وإعادة الإرسال · Edit &amp; resubmit</button>` : '';
       const resubInfo = row['ResubmittedAs'] ? '<div class="req-link">↻ Resubmitted as a new request · تمت إعادة الإرسال</div>'
+        : (isRej && pharmacyAdd) ? '<div class="req-link" dir="auto">Adding new items is not available for pharmacies</div>'
         : row['ResubmitOf'] ? '<div class="req-link">↻ Resubmission of an earlier request</div>'
         : (isRej && noResub) ? '<div class="req-link" dir="auto">يرجى تقديم طلب جديد · Please send a new request</div>' : '';
       const teamNote = String(row['TeamNote'] || '').trim();
