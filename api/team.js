@@ -5,7 +5,7 @@ const { loadTeamMembers } = require('../lib/team');
 
 const SHEET_ID  = '1MlxEtSPmPcc4Usq13w9CWedvNMws0Un2XD6QNaazSiQ';
 const CREDS_TAB = 'Credentials';
-const TEAM_TTL  = 120; // seconds — team list changes rarely
+const TEAM_TTL  = 15; // seconds: short, so a leave change shows quickly
 
 let teamCache = null; // { data, expiresAt }
 
@@ -30,7 +30,7 @@ module.exports = async function handler(req, res) {
       const name = m.name || m.email || '';
       if (!name) return;
       names.add(name);
-      agents.push({ name, email: (m.email || '').toLowerCase().trim() });
+      agents.push({ name, email: (m.email || '').toLowerCase().trim(), onLeave: false });
     });
   } catch (_) {}
 
@@ -46,7 +46,7 @@ module.exports = async function handler(req, res) {
       const display = m.name || m.email;
       if (!display || names.has(display)) continue;
       names.add(display);
-      agents.push({ name: display, email: m.email });
+      agents.push({ name: display, email: m.email, onLeave: !!m.onLeave });
     }
   } catch (_) {}
 

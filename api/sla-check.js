@@ -76,6 +76,7 @@ async function sendReminders(sheets, rows) {
 
   const jobs = [];
   for (const m of team) {
+    if (m.onLeave) continue;   // nobody is emailed a reminder while on leave
     const own = (mine.get(m.email) || []).sort((a, b) => a.left - b.left);
     const ownOver = own.filter(t => t.left <= 0).length;
     const teamOver = m.role === 'monitor' ? overdue.filter(t => !own.includes(t)).sort((a, b) => a.left - b.left) : [];

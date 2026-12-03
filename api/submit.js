@@ -22,7 +22,7 @@ const { nextRequestNo } = require('../lib/request-no');
 let headersChecked = false;            // the sheet header row only needs checking once per warm instance
 let teamCache = { at: 0, members: null };   // the team list is only used here to pick an assignee
 async function teamForAssign(sheets) {
-  if (teamCache.members && Date.now() - teamCache.at < 120000) return teamCache.members;
+  if (teamCache.members && Date.now() - teamCache.at < 30000) return teamCache.members;
   const members = await withRetry(() => loadTeamMembers(sheets));
   teamCache = { at: Date.now(), members };
   return members;
@@ -465,6 +465,7 @@ async function autoAssign(sheets, chainName, newRowNum, now, knownRows, ticket) 
     // Always merge TEAM_CREDENTIALS env var + Credentials sheet (Chain ID='0')
     // so agents who sign up via the portal are included alongside env-var agents.
     const agentMap = {};
+    const onLeaveEmails = new Set();
 
     // Source 1: TEAM_CREDENTIALS env var (pre-configured accounts)
     try {
@@ -478,9 +479,11 @@ async function autoAssign(sheets, chainName, newRowNum, now, knownRows, ticket) 
     // Source 2: the Team tab (and older Credentials rows with Chain ID 0)
     try {
       for (const m of await teamForAssign(sheets)) {
+        if (m.onLeave) { onLeaveEmails.add(m.email); continue; }                  // on leave: gets no new tickets
         if (!m.email || !m.email.includes('@') || agentMap[m.email]) continue;
         agentMap[m.email] = m.name || m.email;
       }
+      onLeaveEmails.forEach(e => { delete agentMap[e]; });                       // also when the same person is in TEAM_CREDENTIALS
     } catch (_) {}
 
     const agentEmails = Object.keys(agentMap);

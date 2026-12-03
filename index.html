@@ -415,6 +415,11 @@
     .adm-bd-n    { font-size:18px; font-weight:800; color:var(--orange); line-height:1; }
     .adm-bd-n.s-blue  { color:#1565c0; }
     .adm-bd-n.s-green { color:#2e7d32; }
+    .adm-bd-leave { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-top:10px; }
+    .adm-bd-btn { border:1px solid #e0d8ce; background:#fff; color:#411517; border-radius:8px; padding:5px 10px; font-size:11px; font-weight:700; cursor:pointer; font-family:'Poppins',sans-serif; }
+    .adm-bd-btn:hover { background:#fff3e8; }
+    .adm-leave-badge { background:#e8f5e9; color:#2e7d32; border-radius:99px; padding:3px 10px; font-size:11px; font-weight:800; }
+    .adm-bd-card-leave { opacity:.85; border-left-color:#2e7d32; }
     .adm-bd-lbl  { font-size:9px; color:#bbb; text-transform:uppercase; letter-spacing:.6px; margin-top:2px; }
     .adm-assign-sel { border:1px solid #e0d8ce; border-radius:6px; padding:4px 8px; font-size:12px; font-family:'Poppins',sans-serif; color:#411517; cursor:pointer; max-width:115px; }
     .adm-assign-sel:focus { outline:none; border-color:var(--orange); }
@@ -2446,6 +2451,8 @@
   // ═══════════════ ADMIN PANEL ═══════════════
   let TEAM_AGENTS     = [];   // display names
   let TEAM_EMAIL_MAP  = {};   // email → display name (for old rows with email in Assignee col)
+  let TEAM_INFO       = {};   // display name → { email, onLeave }
+  const leaveTag = n => (TEAM_INFO[n] && TEAM_INFO[n].onLeave) ? ' (on leave)' : '';
 
   let adminRequests    = [];
   let currentAdminUser = { name: '', role: 'monitor' };
@@ -2459,7 +2466,8 @@
       const td = await tr.json();
       TEAM_AGENTS = td.names || [];
       TEAM_EMAIL_MAP = {};
-      (td.agents || []).forEach(a => { if (a.email) TEAM_EMAIL_MAP[a.email] = a.name; });
+      TEAM_INFO = {};
+      (td.agents || []).forEach(a => { if (a.email) TEAM_EMAIL_MAP[a.email] = a.name; TEAM_INFO[a.name] = a; });
     } catch (_) {}
     const isMonitor = currentAdminUser.role === 'monitor';
     try { const sv = localStorage.getItem('tlb_adm_sort'); if (sv && document.getElementById('a-sort')) document.getElementById('a-sort').value = sv; } catch (_) {}
@@ -2467,7 +2475,7 @@
     const assigneeSel = document.getElementById('a-filter-assignee');
     if (isMonitor) {
       assigneeSel.innerHTML = '<option value="">All team members</option>' +
-        TEAM_AGENTS.map(n => `<option value="${n}">${escHtml(n)}</option>`).join('');
+        TEAM_AGENTS.map(n => `<option value="${n}">${escHtml(n)}${leaveTag(n)}</option>`).join('');
       assigneeSel.style.display = '';
     } else {
       assigneeSel.style.display = 'none';
@@ -2481,7 +2489,7 @@
     const bulkAgentSel = document.getElementById('bulk-agent-sel');
     if (bulkAgentSel) {
       bulkAgentSel.innerHTML = '<option value="">Assign to agent…</option>' +
-        TEAM_AGENTS.map(n => `<option value="${n}">${escHtml(n)}</option>`).join('');
+        TEAM_AGENTS.map(n => `<option value="${n}">${escHtml(n)}${leaveTag(n)}</option>`).join('');
     }
   }
 
@@ -2540,7 +2548,14 @@
       const done     = rows.filter(r => { const s=(r['Status']||'').toLowerCase(); return s==='done'||s==='completed'; }).length;
       const regional = rows.filter(r => (r['Status']||'').toLowerCase().includes('regional')).length;
       const rejected = rows.filter(r => (r['Status']||'').toLowerCase().includes('reject')).length;
-      return `<div class="adm-bd-card">
+      const info = TEAM_INFO[name] || {};
+      const openCount = rows.filter(r => { const s=(r['Status']||'').toLowerCase(); return s==='pending' || s.includes('progress') || s.includes('regional'); }).length;
+      const leaveUi = !info.email ? '' : info.onLeave
+        ? `<div class="adm-bd-leave"><span class="adm-leave-badge">🌴 On leave</span>
+             ${openCount ? `<button class="adm-bd-btn" data-name="${escHtml(name)}" onclick="reassignOpen(this.dataset.name)">↪ Reassign ${openCount} open</button>` : ''}
+             <button class="adm-bd-btn" data-email="${escHtml(info.email)}" onclick="setLeave(this.dataset.email, false)">✓ Back at work</button></div>`
+        : `<div class="adm-bd-leave"><button class="adm-bd-btn" data-email="${escHtml(info.email)}" data-name="${escHtml(name)}" onclick="setLeave(this.dataset.email, true)">🌴 Set leave</button></div>`;
+      return `<div class="adm-bd-card${info.onLeave ? ' adm-bd-card-leave' : ''}">
         <div class="adm-bd-name">${escHtml(name)}</div>
         <div class="adm-bd-nums">
           <div class="adm-bd-num"><div class="adm-bd-n">${rows.length}</div><div class="adm-bd-lbl">Total</div></div>
@@ -2550,8 +2565,48 @@
           <div class="adm-bd-num"><div class="adm-bd-n s-green">${done}</div><div class="adm-bd-lbl">Done</div></div>
           <div class="adm-bd-num"><div class="adm-bd-n" style="color:#c62828">${rejected}</div><div class="adm-bd-lbl">Rejected</div></div>
         </div>
+        ${leaveUi}
       </div>`;
     }).join('');
+  }
+
+  // ── Team leave (monitors) ──
+  async function refreshTeamCards() {
+    await initAdminView();
+    renderAgentBreakdown(adminRequests);
+    renderAdminTable(true);
+  }
+  async function setLeave(email, on) {
+    let text = '';
+    if (on) {
+      const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Africa/Cairo' });
+      const until = prompt('Leave until which date? Write it like 2026-12-12 (the last day of the leave).'+String.fromCharCode(10)+'Leave it empty if there is no end date yet.');
+      if (until === null) return;
+      const u = until.trim();
+      if (u && !/^\d{4}-\d{2}-\d{2}$/.test(u)) { alert('Please write the date like 2026-12-12.'); return; }
+      text = u ? today + ' to ' + u : 'yes';
+    }
+    try {
+      const resp = await apiFetch('/api/assign', { method: 'POST', headers: { 'Content-Type': 'application/json', ...getAuthHeaders() }, body: JSON.stringify({ action: 'leave', email, text }) });
+      const json = await resp.json();
+      if (!json.success) throw new Error(json.error || 'Unknown error');
+      await refreshTeamCards();
+    } catch (e) { alert('Could not save the leave: ' + e.message); }
+  }
+  async function reassignOpen(name) {
+    const post = dryRun => apiFetch('/api/assign', { method: 'POST', headers: { 'Content-Type': 'application/json', ...getAuthHeaders() }, body: JSON.stringify({ action: 'reassign-open', from: name, dryRun }) }).then(r => r.json());
+    try {
+      const preview = await post(true);
+      if (!preview.success) throw new Error(preview.error || 'Unknown error');
+      if (!preview.total) { alert(name + ' has no open requests.'); return; }
+      const NLC = String.fromCharCode(10);
+      const lines = preview.plan.map(p => '• ' + p.name + ': ' + p.count).join(NLC);
+      if (!confirm('Move ' + preview.total + ' open request(s) from ' + name + ' to the people who are at work?' + NLC + NLC + lines + NLC + NLC + 'Each of them gets an email. The SLA clock is not reset.')) return;
+      const done = await post(false);
+      if (!done.success) throw new Error(done.error || 'Unknown error');
+      alert('Done: ' + done.total + ' request(s) moved.');
+      await loadAdminRequests();
+    } catch (e) { alert('Could not reassign: ' + e.message); }
   }
 
   function clearDateFilter() {
@@ -2672,7 +2727,7 @@
       const assigneeCell = isMonitor
         ? `<td data-label="Assignee"><div><select class="adm-assign-sel" onchange="adminAssign(${rowIdx},this.value,this)">
              <option value="">Unassigned</option>
-             ${TEAM_AGENTS.map(n => `<option value="${n}"${assigned===n?' selected':''}>${escHtml(n)}</option>`).join('')}
+             ${TEAM_AGENTS.map(n => `<option value="${n}"${assigned===n?' selected':''}>${escHtml(n)}${leaveTag(n)}</option>`).join('')}
            </select>${mailWarn}</div></td>`
         : `<td data-label="Assignee"><span class="${assigned ? 'adm-assigned' : 'adm-unassigned'}">${escHtml(assigned || 'Unassigned')}</span></td>`;
 
