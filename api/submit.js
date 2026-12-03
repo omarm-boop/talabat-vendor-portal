@@ -169,21 +169,10 @@ module.exports = async function handler(req, res) {
   // Every other request type is unlimited.
   const dailyLimit = parseInt(process.env.DAILY_SUBMIT_LIMIT || '5', 10);
   const isAddItem  = /^urgent add item$/i.test(String((body || {}).requestType || '').trim());
-  let dailyKey = null;
-  if (isAddItem && dailyLimit > 0 && process.env.UPSTASH_REDIS_REST_URL) {
-    try {
-      const dateKey = new Date().toISOString().slice(0, 10); // YYYY-MM-DD UTC
-      dailyKey      = `daily-add:${sess.email}:${dateKey}`;
-      const current = await getRedis().get(dailyKey);
-      if (current !== null && parseInt(current, 10) >= dailyLimit) {
-        return res.status(429).json({
-          error: `Daily limit reached: your chain can send ${dailyLimit} "Add Item" requests per day, shared by all its branches. Please try again tomorrow.`,
-        });
-      }
-    } catch (e) {
-      console.warn('daily-limit Redis error (failing open):', e.message);
-    }
-  }
+  // The limit is counted from the requests already in the sheet (the truth), not from a counter that can miss a count.
+  // A short lock per chain stops two Add Item requests sent at the same moment from both getting through.
+  let lockKey = null;
+  const cairoDay = d => new Date(d).toLocaleDateString('en-CA', { timeZone: 'Africa/Cairo' });   // the chain's day is the Cairo day
 
   try {
     const credentials = JSON.parse(process.env.GOOGLE_SERVICE_ACCOUNT);
@@ -192,6 +181,14 @@ module.exports = async function handler(req, res) {
       scopes: ['https://www.googleapis.com/auth/spreadsheets'],
     });
     const sheets = google.sheets({ version: 'v4', auth });
+
+    if (isAddItem && process.env.UPSTASH_REDIS_REST_URL) {
+      try {
+        const got = await getRedis().set(`lock:add:${sess.email}`, '1', { nx: true, ex: 8 });
+        if (!got) return res.status(429).json({ error: 'Your previous request is still being saved. Please wait a moment and try again.' });
+        lockKey = `lock:add:${sess.email}`;
+      } catch (e) { console.warn('add-item lock unavailable (continuing):', e.message); }
+    }
 
     // -- Required fields + brand / weighable rules (validated here as well as in the form) --
     if (!String(body.restaurant || '').trim() || !String(body.branch || '').trim())
@@ -299,10 +296,26 @@ module.exports = async function handler(req, res) {
     if (chainCheck && typeCheck) {
       const dupResp = await withRetry(() => sheets.spreadsheets.values.get({
         spreadsheetId: SHEET_ID,
-        range: `${TAB}!D:U`,
+        range: `${TAB}!A:U`,
       }));
-      const dupRows = (dupResp.data.values || []).slice(1);
+      const allRows = (dupResp.data.values || []).slice(1);        // A:U, header removed
+      const dupRows = allRows.map(r => r.slice(3));                // from column D on, as the checks below expect
       sheetRows = dupRows;
+
+      // Daily limit: "Urgent Add Item" requests of this chain today (Cairo day), whatever the branch. Withdrawn ones do not count.
+      if (isAddItem && dailyLimit > 0) {
+        const today = cairoDay(Date.now());
+        const sent = allRows.filter(r =>
+          String(r[4] || '').trim().toLowerCase() === 'urgent add item'
+          && String(r[19] || '').trim().toLowerCase() !== 'withdrawn'
+          && (sameAccount(r[9], sess.email) || String(r[3] || '').trim().toLowerCase() === chainCheck)
+          && r[0] && cairoDay(r[0]) === today).length;
+        if (sent >= dailyLimit) {
+          return res.status(429).json({
+            error: `Daily limit reached: your chain can send ${dailyLimit} "Add Item" requests per day, shared by all its branches. Please try again tomorrow.`,
+          });
+        }
+      }
       const isDup = dupRows.some(row => {
         const st = String(row[16] || '').trim().toLowerCase();
         if (st !== 'pending' && !st.includes('progress') && !st.includes('regional')) return false;
@@ -426,17 +439,6 @@ module.exports = async function handler(req, res) {
       }
     }
 
-    // Increment daily counter only after successful write (avoids burning slots on errors)
-    if (dailyKey) {
-      getRedis().incr(dailyKey).then(count => {
-        if (count === 1) {
-          const now = new Date();
-          const midnight = new Date(now); midnight.setUTCHours(24, 0, 0, 0);
-          getRedis().expire(dailyKey, Math.ceil((midnight - now) / 1000)).catch(() => {});
-        }
-      }).catch(() => {});
-    }
-
     // Invalidate the requests cache so the new row appears immediately
     if (process.env.UPSTASH_REDIS_REST_URL) {
       getRedis().del('sheet:v1:all').catch(() => {});
@@ -449,6 +451,8 @@ module.exports = async function handler(req, res) {
     // Say what failed (Google's own message, trimmed) so a failure can be diagnosed from the screenshot alone
     const why = String(err.message || '').replace(/\s+/g, ' ').slice(0, 220);
     return res.status(500).json({ error: 'Server error' + (why ? ' (' + why + ')' : '') + '. Please try again.' });
+  } finally {
+    if (lockKey) { try { await getRedis().del(lockKey); } catch (_) { /* it expires by itself after 8 seconds */ } }
   }
 };
 

@@ -1125,6 +1125,10 @@
       <select class="adm-sel" id="a-filter-assignee" onchange="renderAdminTable()" style="display:none">
         <option value="">All Agents</option>
       </select>
+      <select class="adm-sel" id="a-sort" onchange="try{localStorage.setItem('tlb_adm_sort',this.value)}catch(_){} renderAdminTable()" title="Order of the list">
+        <option value="age">Oldest first</option>
+        <option value="chain">Group by chain</option>
+      </select>
       <input class="adm-search" id="a-search" placeholder="Search vendor, restaurant, SKU…" oninput="renderAdminTable()">
       <label class="adm-dt"><span>From</span><input type="date" class="adm-sel" id="a-date-from" onchange="renderAdminTable()" title="From date" style="width:130px;cursor:pointer"></label>
       <label class="adm-dt"><span>To</span><input type="date" class="adm-sel" id="a-date-to"   onchange="renderAdminTable()" title="To date"   style="width:130px;cursor:pointer"></label>
@@ -2458,6 +2462,7 @@
       (td.agents || []).forEach(a => { if (a.email) TEAM_EMAIL_MAP[a.email] = a.name; });
     } catch (_) {}
     const isMonitor = currentAdminUser.role === 'monitor';
+    try { const sv = localStorage.getItem('tlb_adm_sort'); if (sv && document.getElementById('a-sort')) document.getElementById('a-sort').value = sv; } catch (_) {}
     // Assignee filter — monitor only
     const assigneeSel = document.getElementById('a-filter-assignee');
     if (isMonitor) {
@@ -2583,18 +2588,21 @@
     });
 
     // Open requests first (Pending, In Progress); finished or parked ones (Done, Rejected, Pending Regional Team) go to the
-    // bottom. Inside each group: high priority first; then one chain after another (A to Z) with all of a chain's requests
-    // together, the oldest request first.
+    // bottom. Inside each group: high priority first, then the OLDEST request first. "Group by chain" is an option that puts
+    // one chain after another (A to Z), the oldest first inside each chain.
     const collator = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
+    const sortMode = (document.getElementById('a-sort') || {}).value || 'age';   // 'age' (default) or 'chain'
     filtered.sort((a, b) => {
       const ac = adminIsClosed(a) ? 1 : 0, bc = adminIsClosed(b) ? 1 : 0;
       if (ac !== bc) return ac - bc;
       const ap = !ac && a['Priority'] === 'high' ? 1 : 0;
       const bp = !bc && b['Priority'] === 'high' ? 1 : 0;
       if (bp !== ap) return bp - ap;
-      const byChain = collator.compare(adminChain(a), adminChain(b));
-      if (byChain !== 0) return byChain;
-      return new Date(a['Timestamp']||0) - new Date(b['Timestamp']||0);
+      if (sortMode === 'chain') {   // optional: one chain after another, A to Z
+        const byChain = collator.compare(adminChain(a), adminChain(b));
+        if (byChain !== 0) return byChain;
+      }
+      return new Date(a['Timestamp']||0) - new Date(b['Timestamp']||0);   // the oldest request first
     });
 
     const keepPage = keep === true ? adminPage : 1;   // the automatic refresh stays on the page the person is looking at
@@ -2682,7 +2690,7 @@
         </div>`;
 
       const chainKey = (adminIsClosed(r) ? 'c|' : 'o|') + adminChain(r).toLowerCase();
-      const chainStart = prevChainKey !== null && chainKey !== prevChainKey;   // a new chain begins: draw a divider
+      const chainStart = (document.getElementById('a-sort') || {}).value === 'chain' && prevChainKey !== null && chainKey !== prevChainKey;   // a new chain begins: draw a divider
       prevChainKey = chainKey;
       return `<tr${chainStart ? ' class="adm-chain-start"' : ''}>
         <td class="adm-td-cb" style="text-align:center"><input type="checkbox" class="bulk-cb" data-idx="${rowIdx}" onchange="updateBulkBar()" style="cursor:pointer"></td>
