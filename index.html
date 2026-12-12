@@ -3574,12 +3574,12 @@
 
   function startVendorRefresh() {
     stopVendorRefresh();
-    // every 20 seconds while the page is open and visible (and straight away when the vendor comes back to the tab),
-    // so a status the team changes shows up without pressing Refresh
+    // every 60 seconds while the page is open and visible (and straight away when the vendor comes back to the tab),
+    // so a status the team changes shows up without pressing Refresh. (Every 20 s used up the free server's monthly limit.)
     vendorTimer = setInterval(() => {
       if (document.hidden) return;
       if (document.getElementById('view-dash').style.display !== 'none') loadDashboard(true);
-    }, 20000);
+    }, 60000);
   }
   function stopVendorRefresh() { if (vendorTimer) { clearInterval(vendorTimer); vendorTimer = null; } }
 
@@ -3588,7 +3588,7 @@
     adminTimer = setInterval(() => {
       if (document.hidden) return;
       loadAdminRequests(true);
-    }, 15000);
+    }, 30000);
   }
   // coming back to the tab refreshes at once, for vendors and for the team
   document.addEventListener('visibilitychange', () => {
